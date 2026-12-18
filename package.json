@@ -1,0 +1,23 @@
+{
+  "name": "showhiddenthings-revenge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vencord's ShowHiddenThings, ShowTimeoutDuration and ShowHiddenChannels, adapted for Revenge (Discord on Android)",
+  "author": "396abc",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/396abc/ShowHiddenThings-Revenge.git"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test/harness.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "react": "^18.3.1",
+    "react-test-renderer": "^18.3.1",
+    "spitroast": "^2.2.0"
+  }
+}
