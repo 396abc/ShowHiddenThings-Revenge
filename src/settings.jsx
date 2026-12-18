@@ -61,13 +61,13 @@ export default function Settings() {
 						setting="showInvitesPaused"
 						icon="LinkIcon"
 						label="Show invites paused"
-						subLabel="Pops up when you open a server with paused invites, and shows in Mod View"
+						subLabel="Pops up when you open a server with paused invites (full server info is in /hiddeninfo)"
 					/>
 					<Switch
 						setting="showModView"
 						icon="ShieldIcon"
 						label="Show Mod View in all servers"
-						subLabel="Adds Mod View to the ⋯ menu on profiles, for anyone including yourself"
+						subLabel="Adds Mod View to the ⋯ menu on profiles: member info plus timeout, kick and ban (greyed out without permission)"
 					/>
 				</TableRowGroup>
 

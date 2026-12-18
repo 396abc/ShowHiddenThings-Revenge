@@ -16,6 +16,26 @@
     return to;
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+  var __async = (__this, __arguments, generator) => {
+    return new Promise((resolve, reject) => {
+      var fulfilled = (value) => {
+        try {
+          step(generator.next(value));
+        } catch (e) {
+          reject(e);
+        }
+      };
+      var rejected = (value) => {
+        try {
+          step(generator.throw(value));
+        } catch (e) {
+          reject(e);
+        }
+      };
+      var step = (x) => x.done ? resolve(x.value) : Promise.resolve(x.value).then(fulfilled, rejected);
+      step((generator = generator.apply(__this, __arguments)).next());
+    });
+  };
 
   // src/index.js
   var index_exports = {};
@@ -512,6 +532,92 @@
     addUnpatch(() => FluxDispatcher.unsubscribe("CHANNEL_SELECT", onSelect));
   }
 
+  // src/actions.js
+  var Permissions = () => {
+    var _a, _b;
+    return (_b = (_a = vendetta.metro.common.constants) == null ? void 0 : _a.Permissions) != null ? _b : {};
+  };
+  var PermissionStore2 = () => findProps("getChannelPermissions", "can");
+  var TIMEOUT_PRESETS = [
+    ["60 seconds", 6e4],
+    ["5 minutes", 5 * 6e4],
+    ["10 minutes", 10 * 6e4],
+    ["1 hour", 36e5],
+    ["1 day", 864e5],
+    ["1 week", 7 * 864e5]
+  ];
+  var PERMISSION_NAMES = {
+    MODERATE_MEMBERS: "Timeout Members",
+    KICK_MEMBERS: "Kick Members",
+    BAN_MEMBERS: "Ban Members"
+  };
+  function topPosition(guildId, userId) {
+    var _a, _b, _c, _d, _e, _f, _g, _h;
+    const member = (_a = Stores.GuildMemberStore) == null ? void 0 : _a.getMember(guildId, userId);
+    let top = 0;
+    for (const id of (_b = member == null ? void 0 : member.roles) != null ? _b : []) {
+      const role = (_h = (_d = (_c = Stores.GuildRoleStore) == null ? void 0 : _c.getRole) == null ? void 0 : _d.call(_c, guildId, id)) != null ? _h : (_g = (_f = (_e = Stores.GuildStore) == null ? void 0 : _e.getGuild(guildId)) == null ? void 0 : _f.roles) == null ? void 0 : _g[id];
+      if (role && role.position > top) top = role.position;
+    }
+    return top;
+  }
+  function blockedReason(guildId, userId, permission) {
+    var _a, _b, _c, _d, _e;
+    const guild = (_a = Stores.GuildStore) == null ? void 0 : _a.getGuild(guildId);
+    const me = (_d = (_c = (_b = Stores.UserStore) == null ? void 0 : _b.getCurrentUser) == null ? void 0 : _c.call(_b)) == null ? void 0 : _d.id;
+    if (!guild || !me) return "Not available here";
+    if (userId === me) return "You can't do this to yourself";
+    if (userId === guild.ownerId) return "Nobody can moderate the server owner";
+    if (me === guild.ownerId) return null;
+    const bit = Permissions()[permission];
+    let allowed = false;
+    try {
+      allowed = bit !== void 0 && !!((_e = PermissionStore2()) == null ? void 0 : _e.can(bit, guild));
+    } catch (e) {
+      logger.error("[ShowHiddenThings] permission check failed", e);
+    }
+    if (!allowed) return `Needs the ${PERMISSION_NAMES[permission]} permission`;
+    if (topPosition(guildId, userId) >= topPosition(guildId, me)) return "Their highest role is the same as or above yours";
+    return null;
+  }
+  function http() {
+    const api = findProps("getAPIBaseURL", "get");
+    if (!api) throw new Error("Couldn't find Discord's API module");
+    return api;
+  }
+  function request(method, url, body, reason) {
+    var _a;
+    const api = http();
+    const send = method === "del" ? (_a = api.del) != null ? _a : api.delete : api[method];
+    const headers = reason ? { "X-Audit-Log-Reason": encodeURIComponent(reason) } : void 0;
+    return send.call(api, { url, body, headers });
+  }
+  var timeoutUser = (guildId, userId, ms, reason) => request("patch", `/guilds/${guildId}/members/${userId}`, { communication_disabled_until: new Date(Date.now() + ms).toISOString() }, reason);
+  var removeTimeout = (guildId, userId, reason) => request("patch", `/guilds/${guildId}/members/${userId}`, { communication_disabled_until: null }, reason);
+  var kickUser = (guildId, userId, reason) => request("del", `/guilds/${guildId}/members/${userId}`, void 0, reason);
+  var banUser = (guildId, userId, reason) => request("put", `/guilds/${guildId}/bans/${userId}`, { delete_message_seconds: 0 }, reason);
+  function confirmAction({ title, confirmText, run, done }) {
+    const { getAssetIDByName: getAssetIDByName5 } = vendetta.ui.assets;
+    const toast = (text, icon) => vendetta.ui.toasts.showToast(text, getAssetIDByName5(icon));
+    vendetta.ui.alerts.showInputAlert({
+      title,
+      placeholder: "Reason (optional, shows in the audit log)",
+      confirmText,
+      confirmColor: "red",
+      cancelText: "Cancel",
+      onConfirm: (reason) => __async(null, null, function* () {
+        var _a, _b, _c;
+        try {
+          yield run(reason.trim() || void 0);
+          toast(done, "CheckmarkLargeIcon");
+        } catch (e) {
+          logger.error(`[ShowHiddenThings] ${title} failed`, e);
+          toast(`Failed: ${(_c = (_b = (_a = e == null ? void 0 : e.body) == null ? void 0 : _a.message) != null ? _b : e == null ? void 0 : e.message) != null ? _c : "unknown error"}`, "XSmallIcon");
+        }
+      })
+    });
+  }
+
   // src/modView.jsx
   var { getAssetIDByName: getAssetIDByName2 } = vendetta.ui.assets;
   var SHEET_KEY = "ShowHiddenThingsModView";
@@ -521,38 +627,119 @@
     const id = getAssetIDByName2(name);
     return id && (TableRow == null ? void 0 : TableRow.Icon) ? /* @__PURE__ */ React.createElement(TableRow.Icon, { source: id }) : null;
   }
-  function useTicker() {
-    const [now, setNow] = React.useState(Date.now());
+  function useMemberUpdates() {
+    const [, force] = React.useState(0);
     React.useEffect(() => {
-      const id = setInterval(() => setNow(Date.now()), 1e3);
-      return () => clearInterval(id);
+      var _a;
+      const store = Stores.GuildMemberStore;
+      const update = () => force((n) => n + 1);
+      (_a = store == null ? void 0 : store.addChangeListener) == null ? void 0 : _a.call(store, update);
+      return () => {
+        var _a2;
+        return (_a2 = store == null ? void 0 : store.removeChangeListener) == null ? void 0 : _a2.call(store, update);
+      };
     }, []);
-    return now;
   }
   function InfoGroup({ title, rows }) {
     const { TableRowGroup, TableRow } = getComponents();
     if (!(rows == null ? void 0 : rows.length)) return null;
     return /* @__PURE__ */ React.createElement(TableRowGroup, { title }, rows.map(([label, value]) => /* @__PURE__ */ React.createElement(TableRow, { key: label, label, subLabel: String(value) })));
   }
-  var SERVER_ROWS = ["Invites paused", "DMs paused", "Raid detected", "DM spam detected", "Verification level", "Explicit media filter"];
-  function ModViewSheet({ guildId, userId }) {
-    var _a;
-    const { ActionSheet, Stack, Text, TableRowGroup, TableRow } = getComponents();
-    const { ScrollView: ScrollView2, View } = ReactNative;
-    const now = useTicker();
-    const { name, username } = displayName(userId);
-    const member = memberInfo(guildId, userId, localDate, now);
+  function TimeoutRow({ guildId, userId }) {
+    const { TableRow } = getComponents();
+    const [now, setNow] = React.useState(Date.now());
     const left = timeLeft(guildId, userId, now);
-    const server = storage.showInvitesPaused ? ((_a = serverInfo(guildId, localDate, now)) != null ? _a : []).filter((r) => SERVER_ROWS.includes(r[0])) : [];
-    const clipboard = vendetta.metro.common.clipboard;
-    return /* @__PURE__ */ React.createElement(ActionSheet, null, /* @__PURE__ */ React.createElement(ScrollView2, { style: { maxHeight: 560 } }, /* @__PURE__ */ React.createElement(View, { style: { paddingVertical: 16 } }, /* @__PURE__ */ React.createElement(Text, { variant: "heading-lg/bold" }, "Mod View"), /* @__PURE__ */ React.createElement(Text, { variant: "text-md/medium", color: "text-muted" }, name, username && username !== name ? ` (@${username})` : "")), /* @__PURE__ */ React.createElement(Stack, { spacing: 16 }, /* @__PURE__ */ React.createElement(TableRowGroup, { title: "Timeout" }, /* @__PURE__ */ React.createElement(
+    React.useEffect(() => {
+      if (!left) return;
+      const id = setInterval(() => setNow(Date.now()), 1e3);
+      return () => clearInterval(id);
+    }, [!!left]);
+    return /* @__PURE__ */ React.createElement(
       TableRow,
       {
         label: left ? `Timed out \xB7 ${left.text}` : "Not timed out",
         subLabel: left ? `Ends ${localDate(left.end, "f", now)}` : void 0,
         icon: /* @__PURE__ */ React.createElement(Icon, { name: left ? "ClockWarningIcon" : "ClockIcon" })
       }
-    )), member ? /* @__PURE__ */ React.createElement(InfoGroup, { title: "Member", rows: member }) : /* @__PURE__ */ React.createElement(TableRowGroup, { title: "Member" }, /* @__PURE__ */ React.createElement(TableRow, { label: "Discord hasn't sent this member's info yet", subLabel: "Open their profile once and try again" })), /* @__PURE__ */ React.createElement(InfoGroup, { title: "Server", rows: server }), /* @__PURE__ */ React.createElement(TableRowGroup, null, /* @__PURE__ */ React.createElement(
+    );
+  }
+  function ActionRow({ label, icon, blocked, onPress, danger }) {
+    const { TableRow } = getComponents();
+    return /* @__PURE__ */ React.createElement(
+      TableRow,
+      {
+        label,
+        subLabel: blocked != null ? blocked : void 0,
+        icon: /* @__PURE__ */ React.createElement(Icon, { name: icon }),
+        variant: danger && !blocked ? "danger" : void 0,
+        disabled: !!blocked,
+        arrow: !blocked,
+        onPress: blocked ? void 0 : onPress
+      }
+    );
+  }
+  function Actions({ guildId, userId, name }) {
+    const { TableRowGroup, TableRow } = getComponents();
+    const [picking, setPicking] = React.useState(false);
+    const timedOut = !!timeLeft(guildId, userId);
+    const timeoutBlocked = blockedReason(guildId, userId, "MODERATE_MEMBERS");
+    return /* @__PURE__ */ React.createElement(TableRowGroup, { title: "Actions" }, timedOut ? /* @__PURE__ */ React.createElement(
+      ActionRow,
+      {
+        label: "Remove Timeout",
+        icon: "ClockIcon",
+        blocked: timeoutBlocked,
+        onPress: () => confirmAction({ title: `Remove timeout for ${name}?`, confirmText: "Remove", run: (r) => removeTimeout(guildId, userId, r), done: "Timeout removed" })
+      }
+    ) : /* @__PURE__ */ React.createElement(ActionRow, { label: "Timeout", icon: "ClockWarningIcon", blocked: timeoutBlocked, onPress: () => setPicking((p) => !p) }), picking && !timedOut && !timeoutBlocked && TIMEOUT_PRESETS.map(([label, ms]) => /* @__PURE__ */ React.createElement(
+      TableRow,
+      {
+        key: label,
+        label: `    ${label}`,
+        onPress: () => {
+          setPicking(false);
+          confirmAction({ title: `Timeout ${name} for ${label}?`, confirmText: "Timeout", run: (r) => timeoutUser(guildId, userId, ms, r), done: `Timed out for ${label}` });
+        }
+      }
+    )), /* @__PURE__ */ React.createElement(
+      ActionRow,
+      {
+        label: "Kick",
+        icon: "LeaveIcon",
+        danger: true,
+        blocked: blockedReason(guildId, userId, "KICK_MEMBERS"),
+        onPress: () => confirmAction({ title: `Kick ${name}?`, confirmText: "Kick", run: (r) => kickUser(guildId, userId, r), done: `Kicked ${name}` })
+      }
+    ), /* @__PURE__ */ React.createElement(
+      ActionRow,
+      {
+        label: "Ban",
+        icon: "HammerIcon",
+        danger: true,
+        blocked: blockedReason(guildId, userId, "BAN_MEMBERS"),
+        onPress: () => confirmAction({ title: `Ban ${name}?`, confirmText: "Ban", run: (r) => banUser(guildId, userId, r), done: `Banned ${name}` })
+      }
+    ));
+  }
+  var useInsets;
+  function getInsets() {
+    var _a;
+    if (!useInsets) {
+      const hook = (_a = bunny.metro.common.components) == null ? void 0 : _a.useSafeAreaInsets;
+      useInsets = typeof hook === "function" ? hook : () => ({ bottom: 0 });
+    }
+    return useInsets;
+  }
+  function ModViewSheet({ guildId, userId }) {
+    var _a;
+    const { ActionSheet, Stack, Text, TableRowGroup, TableRow } = getComponents();
+    const { ScrollView: ScrollView2, View } = ReactNative;
+    const insets = getInsets()();
+    useMemberUpdates();
+    const { name, username } = displayName(userId);
+    const member = memberInfo(guildId, userId, localDate);
+    const clipboard = vendetta.metro.common.clipboard;
+    return /* @__PURE__ */ React.createElement(ActionSheet, null, /* @__PURE__ */ React.createElement(ScrollView2, { contentContainerStyle: { paddingBottom: ((_a = insets == null ? void 0 : insets.bottom) != null ? _a : 0) + 24 } }, /* @__PURE__ */ React.createElement(View, { style: { paddingVertical: 16 } }, /* @__PURE__ */ React.createElement(Text, { variant: "heading-lg/bold" }, "Mod View"), /* @__PURE__ */ React.createElement(Text, { variant: "text-md/medium", color: "text-muted" }, name, username && username !== name ? ` (@${username})` : "")), /* @__PURE__ */ React.createElement(Stack, { spacing: 16 }, /* @__PURE__ */ React.createElement(TableRowGroup, { title: "Timeout" }, /* @__PURE__ */ React.createElement(TimeoutRow, { guildId, userId })), member ? /* @__PURE__ */ React.createElement(InfoGroup, { title: "Member", rows: member }) : /* @__PURE__ */ React.createElement(TableRowGroup, { title: "Member" }, /* @__PURE__ */ React.createElement(TableRow, { label: "Discord hasn't sent this member's info yet", subLabel: "Open their profile once and try again" })), member && /* @__PURE__ */ React.createElement(Actions, { guildId, userId, name }), /* @__PURE__ */ React.createElement(TableRowGroup, null, /* @__PURE__ */ React.createElement(
       TableRow,
       {
         label: "Copy User ID",
@@ -562,7 +749,7 @@
           vendetta.ui.toasts.showToast("Copied user ID", getAssetIDByName2("CopyIcon"));
         }
       }
-    ))), /* @__PURE__ */ React.createElement(View, { style: { height: 24 } })));
+    )))));
   }
   function openModView(guildId, userId) {
     bunny.ui.sheets.showSheet(SHEET_KEY, ModViewSheet, { guildId, userId });
@@ -778,7 +965,7 @@
         setting: "showInvitesPaused",
         icon: "LinkIcon",
         label: "Show invites paused",
-        subLabel: "Pops up when you open a server with paused invites, and shows in Mod View"
+        subLabel: "Pops up when you open a server with paused invites (full server info is in /hiddeninfo)"
       }
     ), /* @__PURE__ */ React.createElement(
       Switch,
@@ -786,7 +973,7 @@
         setting: "showModView",
         icon: "ShieldIcon",
         label: "Show Mod View in all servers",
-        subLabel: "Adds Mod View to the \u22EF menu on profiles, for anyone including yourself"
+        subLabel: "Adds Mod View to the \u22EF menu on profiles: member info plus timeout, kick and ban (greyed out without permission)"
       }
     )), storage.showTimeouts && /* @__PURE__ */ React.createElement(
       Choice,

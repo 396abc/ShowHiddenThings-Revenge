@@ -15,7 +15,9 @@ Keep the slash at the end.
 ## What it does
 
 **Mod View** (ShowHiddenThings "Show Mod View in all servers")
-Tap **⋯** on anyone's profile in a server and tap **Mod View**. It opens a sheet with what mods see: timeout with a live countdown, join date, account age, nickname, highest role, boosting, pending membership screening, unusual DM activity, member flags (rejoined, bypasses verification, AutoMod quarantine), plus the server's paused invites/DMs and raid alerts. Works on anyone, including yourself, same as Vencord.
+Tap **⋯** on anyone's profile in a server and tap **Mod View**. It shows what mods see about the member: timeout with a live countdown, join date, account age, nickname, highest role, boosting, pending membership screening, unusual DM activity and member flags (rejoined, bypasses verification, AutoMod quarantine).
+
+Below that are **Timeout / Remove Timeout, Kick and Ban**. They're greyed out with the reason when you can't use them: missing permission, their highest role is the same as or above yours, the server owner, or yourself. Each one asks for an optional audit log reason before it goes through. They send the same requests Discord's own buttons do, so Discord still checks your permissions.
 
 **Timeouts** (ShowHiddenThings "Show member timeouts" + ShowTimeoutDuration)
 Two styles, same as Vencord's "How to display the timeout duration":
@@ -23,7 +25,7 @@ Two styles, same as Vencord's "How to display the timeout duration":
 - **In the long-press menu**: mobile's version of the tooltip. Long press their message and the time left is at the top. Tap it to open Mod View.
 
 **Invites paused** (ShowHiddenThings "Show invites paused")
-A toast pops up the first time you open a server with paused invites. It's also in Mod View.
+A toast pops up the first time you open a server with paused invites. `/hiddeninfo` has the full server safety info.
 
 **Hidden channels** (ShowHiddenChannels, experimental, off by default)
 Shows channels you can't access and who's in hidden voice channels, with Vencord's "Which hidden channels to show" option (all, voice/stage only, voice/stage with people in them). Opening one shows a lock screen with whatever Discord still sends. Discord now hides the name and topic of most of these, same as on Vencord. Restart Discord after turning it on or off.
@@ -38,7 +40,7 @@ Shows channels you can't access and who's in hidden voice channels, with Vencord
 | Timeout icon + duration next to the name | Text line above the message | Mobile chat is drawn natively. Classic Revenge can't add native views like Revenge Next does. The time left is a snapshot from when the message loaded, the end time is always right |
 | Timeout tooltip | Row in the long-press menu | No hover on a phone |
 | Discord's own Mod View item forced on | Mod View in the profile ⋯ menu, opening the plugin's own sheet | Discord mobile has no Mod View page at all (mods only get timeout/kick/ban buttons), so it's rebuilt with Discord's mobile components |
-| Invites paused tooltip in the server list | Toast + Mod View | Mobile's server list has no tooltips |
+| Invites paused tooltip in the server list | Toast + /hiddeninfo | Mobile's server list has no tooltips |
 | "Mod view on yourself" | Works | Same |
 | Hidden channels display mode (lock icon vs muted eye icon) | Not available | The mobile channel list is drawn natively |
 | Server Discovery filters | Not included | Mobile discovery works differently |
@@ -70,6 +72,7 @@ npm test        # loads the plugin in a fake Revenge and checks every feature
 | `src/info.js` | Reads member and server info |
 | `src/timeouts.js` | Timeout line in chat |
 | `src/modView.jsx` | Mod View sheet and the long-press timeout row |
+| `src/actions.js` | Timeout, kick and ban, with permission checks |
 | `src/profile.jsx` | Mod View in the profile ⋯ menu |
 | `src/invites.js` | Invites paused toast |
 | `src/commands.js` | /modview, /hiddeninfo, /timeouts |

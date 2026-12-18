@@ -29,10 +29,13 @@ const flake = ms => String((BigInt(ms - 1420070400000) << 22n))
 const members = {
 	timedout: { userId: 'timedout', communicationDisabledUntil: new Date(NOW + 4 * MIN + 12000).toISOString(), joinedAt: new Date(NOW - 86400000).toISOString(), roles: ['r1', 'r2'], highestRoleId: 'r2', flags: (1 << 0) | (1 << 2), nick: 'Naughty', isPending: true },
 	expired: { userId: 'expired', communicationDisabledUntil: new Date(NOW - MIN).toISOString(), roles: [] },
+	me: { userId: 'me', roles: ['r9'] },
 	normal: { userId: 'normal', communicationDisabledUntil: null, roles: [] },
 	later: { userId: 'later', communicationDisabledUntil: new Date(NOW + 2 * 86400000).toISOString(), roles: [] },
 }
-const roles = { r1: { id: 'r1', name: 'Member', position: 1 }, r2: { id: 'r2', name: 'Regular', position: 5 } }
+const me = { id: 'me' }
+const roles = {
+	r9: { id: 'r9', name: 'Mod', position: 10 }, r1: { id: 'r1', name: 'Member', position: 1 }, r2: { id: 'r2', name: 'Regular', position: 5 } }
 const guild = {
 	id: GUILD, name: 'Test Server', ownerId: 'owner', features: new Set(['COMMUNITY', 'INVITES_DISABLED']),
 	verificationLevel: 2, explicitContentFilter: 2, mfaLevel: 1, nsfwLevel: 0, defaultMessageNotifications: 1,
@@ -60,11 +63,11 @@ const m5 = addMsg('timedout', NOW - 0.1 * MIN) // new group, over 7 minutes late
 const m6 = addMsg('expired', NOW - 0.05 * MIN)
 
 const Stores = {
-	GuildMemberStore: { getMember: (g, u) => (g === GUILD ? members[u] ?? null : null), getMembers: g => (g === GUILD ? Object.values(members) : []) },
+	GuildMemberStore: { addChangeListener() {}, removeChangeListener() {}, getMember: (g, u) => (g === GUILD ? members[u] ?? null : null), getMembers: g => (g === GUILD ? Object.values(members) : []) },
 	ChannelStore: { getChannel: id => channels[id] },
 	GuildStore: { getGuild: id => (id === GUILD ? guild : undefined) },
 	GuildRoleStore: { getRole: (g, id) => roles[id] },
-	UserStore: { getUser: id => ({ id, username: id + '_name', globalName: id === 'timedout' ? 'Timed Out Guy' : null }) },
+	UserStore: { getCurrentUser: () => ({ id: me.id }), getUser: id => ({ id, username: id + '_name', globalName: id === 'timedout' ? 'Timed Out Guy' : null }) },
 	MessageStore: { getMessages: () => ({ toArray: () => msgs }) },
 	VoiceStateStore: { getVoiceStatesForChannel: id => (id === 'v2' ? { u1: {} } : {}) },
 }
@@ -78,10 +81,13 @@ RowManager.prototype.generate = function ({ message }) {
 }
 
 const VIEW_CHANNEL = 1n << 10n
+const KICK = 1n << 1n, BAN = 1n << 2n, MODERATE = 1n << 40n
+const myPerms = new Set([KICK, MODERATE])
 const PermissionStore = {
-	can: (perm, channel) => !(perm === VIEW_CHANNEL && [HIDDEN, 'v1', 'v2'].includes(channel?.id)),
+	can: (perm, target) => (target === guild ? myPerms.has(perm) : canChannel(perm, target)),
 	getChannelPermissions: () => 0n,
 }
+const canChannel = (perm, channel) => !(perm === VIEW_CHANNEL && [HIDDEN, 'v1', 'v2'].includes(channel?.id))
 const Router = { transitionToGuild: (...a) => (Router.last = a) }
 const MessageActions = { fetchMessages: a => (MessageActions.last = a), sendMessage: () => {} }
 const botMessages = []
@@ -112,6 +118,13 @@ const OverflowMenuModule = {
 	}, () => null)),
 }
 let overflowLoaded = true
+const requests = []
+const HTTP = {
+	get() {},
+	patch: o => (requests.push(['patch', o]), Promise.resolve({})),
+	put: o => (requests.push(['put', o]), Promise.resolve({})),
+	del: o => (requests.push(['del', o]), Promise.resolve({})),
+}
 const MessagesWrapper = { default: props => React.createElement('Chat', props) }
 
 const byProps = {
@@ -120,6 +133,7 @@ const byProps = {
 	'fetchMessages,sendMessage': MessageActions,
 	sendBotMessage: MessageUtil,
 	'openLazy,hideActionSheet': ActionSheetCreators,
+	'getAPIBaseURL,get': HTTP,
 }
 
 // ---------- Commands, copied from Revenge's registerCommand ----------
@@ -197,6 +211,7 @@ const storage = new Proxy({}, {
 	},
 })
 
+let lastAlert
 const toasts = []
 const flux = {}
 const FluxDispatcher = {
@@ -219,11 +234,11 @@ const vendetta = {
 		findByProps: (...p) => byProps[p.join(',')],
 		findByName: (name, def = true) => (name === 'RowManager' ? RowManager : name === 'MessagesWrapperConnected' && !def ? MessagesWrapper : name === 'LongPressMessageActionSheet' && !def ? LongPressModule : undefined),
 		findByStoreName: name => Stores[name],
-		common: { React, ReactNative: { ScrollView: mk('ScrollView'), View: mk('View'), Text: mk('Text') }, constants: { Permissions: { VIEW_CHANNEL } }, FluxDispatcher, clipboard },
+		common: { React, ReactNative: { ScrollView: mk('ScrollView'), View: mk('View'), Text: mk('Text') }, constants: { Permissions: { VIEW_CHANNEL, KICK_MEMBERS: KICK, BAN_MEMBERS: BAN, MODERATE_MEMBERS: MODERATE } }, FluxDispatcher, clipboard },
 	},
 	commands: { registerCommand },
 	storage: { useProxy },
-	ui: { assets: { getAssetIDByName: () => 1 }, toasts: { showToast: (text, icon) => toasts.push(text) } },
+	ui: { alerts: { showInputAlert: o => (lastAlert = o) }, assets: { getAssetIDByName: () => 1 }, toasts: { showToast: (text, icon) => toasts.push(text) } },
 }
 const sheetsShown = []
 global.bunny = {
@@ -418,32 +433,94 @@ const run = async (name, args = []) => {
 		storage.displayStyle = 'inline'
 	})
 
-	await test('Mod View sheet shows countdown, member info, server info, copies ID', () => {
-		const { Comp, props } = sheetsShown[0]
+	const renderSheet = props => {
 		let tr
-		TestRenderer.act(() => { tr = TestRenderer.create(React.createElement(Comp, props)) })
-		const rows = tr.root.findAll(n => n.type && n.type.displayName === 'TableRow').map(n => n.props)
+		TestRenderer.act(() => { tr = TestRenderer.create(React.createElement(sheetsShown[0].Comp, props)) })
+		return tr
+	}
+	const tableRows = tr => tr.root.findAll(n => n.type && n.type.displayName === 'TableRow').map(n => n.props)
+
+	await test('Mod View sheet: member info only, no server info, copies ID', () => {
+		const tr = renderSheet({ guildId: GUILD, userId: 'timedout' })
+		const rows = tableRows(tr)
 		const get = l => rows.find(r => r.label === l)
 		assert.match(rows[0].label, /^Timed out · 4m 1\ds left$/)
 		assert.match(get('Joined server').subLabel, /\d+ \w+ \d{4} \(1d ago\)/)
 		assert.strictEqual(get('Highest role').subLabel, 'Regular (2 total)')
 		assert.strictEqual(get('Flags').subLabel, 'Rejoined the server, Bypasses verification')
-		assert.strictEqual(get('Invites paused').subLabel, 'Yes, until a mod turns them back on')
-		assert.match(get('DMs paused').subLabel, /^Yes, until .+ \(in 1h\)$|^Yes, until .+ \(in 59m \d+s\)$/)
+		for (const l of ['Invites paused', 'DMs paused', 'Verification level']) assert(!get(l), l + ' should not be in mod view')
 		get('Copy User ID').onPress()
 		assert.strictEqual(clipboard.value, 'timedout')
-		assert(toasts.includes('Copied user ID'))
-		storage.showInvitesPaused = false
-		TestRenderer.act(() => { tr.update(React.createElement(Comp, props)) })
-		assert(!tr.root.findAll(n => n.type && n.type.displayName === 'TableRow').some(n => n.props.label === 'Invites paused'))
-		storage.showInvitesPaused = true
+		assert.strictEqual(tr.root.findAll(n => n.type === 'ScrollView' || (n.type && n.type.displayName === 'ScrollView'))[0].props.style, undefined, 'no fixed height')
 		TestRenderer.act(() => tr.unmount())
 	})
 
+	await test('Mod View actions: greyed out with reasons by permission and hierarchy', () => {
+		const tr = renderSheet({ guildId: GUILD, userId: 'timedout' })
+		const get = l => tableRows(tr).find(r => r.label === l)
+		assert.strictEqual(get('Remove Timeout').disabled, false, 'timed out, so remove is shown')
+		assert(!get('Timeout'))
+		assert.strictEqual(get('Kick').disabled, false)
+		assert.strictEqual(get('Kick').variant, 'danger')
+		assert.strictEqual(get('Ban').disabled, true)
+		assert.strictEqual(get('Ban').subLabel, 'Needs the Ban Members permission')
+		TestRenderer.act(() => tr.unmount())
+
+		roles.r2.position = 10
+		const tr2 = renderSheet({ guildId: GUILD, userId: 'timedout' })
+		assert.strictEqual(tableRows(tr2).find(r => r.label === 'Kick').subLabel, 'Their highest role is the same as or above yours')
+		roles.r2.position = 5
+		TestRenderer.act(() => tr2.unmount())
+
+		const self = renderSheet({ guildId: GUILD, userId: 'me' })
+		assert.strictEqual(tableRows(self).find(r => r.label === 'Kick').subLabel, "You can't do this to yourself")
+		TestRenderer.act(() => self.unmount())
+		guild.ownerId = 'normal'
+		const owner = renderSheet({ guildId: GUILD, userId: 'normal' })
+		assert.strictEqual(tableRows(owner).find(r => r.label === 'Timeout').subLabel, 'Nobody can moderate the server owner')
+		guild.ownerId = 'owner'
+		TestRenderer.act(() => owner.unmount())
+	})
+
+	await test('Mod View actions: timeout picker, reason goes to audit log header', async () => {
+		const tr = renderSheet({ guildId: GUILD, userId: 'normal' })
+		const get = l => tableRows(tr).find(r => r.label.trim() === l)
+		assert(!get('1 hour'), 'presets hidden until Timeout is tapped')
+		TestRenderer.act(() => get('Timeout').onPress())
+		assert(get('1 hour'))
+		requests.length = 0
+		TestRenderer.act(() => get('1 hour').onPress())
+		assert.strictEqual(lastAlert.title, 'Timeout normal_name for 1 hour?')
+		await lastAlert.onConfirm('  spamming ')
+		const [method, req] = requests[0]
+		assert.strictEqual(method, 'patch')
+		assert.strictEqual(req.url, `/guilds/${GUILD}/members/normal`)
+		assert(Math.abs(Date.parse(req.body.communication_disabled_until) - Date.now() - 3600e3) < 5000)
+		assert.strictEqual(req.headers['X-Audit-Log-Reason'], 'spamming')
+		assert(toasts.includes('Timed out for 1 hour'))
+
+		requests.length = 0
+		TestRenderer.act(() => get('Kick').onPress())
+		await lastAlert.onConfirm('')
+		assert.deepStrictEqual(requests[0][0], 'del')
+		assert.strictEqual(requests[0][1].headers, undefined, 'no reason, no header')
+		HTTP.del = () => Promise.reject({ body: { message: 'Missing Permissions' } })
+		TestRenderer.act(() => get('Kick').onPress())
+		await lastAlert.onConfirm('')
+		assert(toasts.includes('Failed: Missing Permissions'))
+		HTTP.del = o => (requests.push(['del', o]), Promise.resolve({}))
+		TestRenderer.act(() => tr.unmount())
+
+		const t2 = renderSheet({ guildId: GUILD, userId: 'timedout' })
+		requests.length = 0
+		TestRenderer.act(() => tableRows(t2).find(r => r.label === 'Remove Timeout').onPress())
+		await lastAlert.onConfirm('')
+		assert.strictEqual(requests[0][1].body.communication_disabled_until, null)
+		TestRenderer.act(() => t2.unmount())
+	})
+
 	await test('Mod View sheet for someone not timed out / without member info', () => {
-		const { Comp } = sheetsShown[0]
-		let tr
-		TestRenderer.act(() => { tr = TestRenderer.create(React.createElement(Comp, { guildId: GUILD, userId: 'stranger' })) })
+		const tr = renderSheet({ guildId: GUILD, userId: 'stranger' })
 		const labels = tr.root.findAll(n => n.type && n.type.displayName === 'TableRow').map(n => n.props.label)
 		assert.strictEqual(labels[0], 'Not timed out')
 		assert(labels.includes("Discord hasn't sent this member's info yet"))

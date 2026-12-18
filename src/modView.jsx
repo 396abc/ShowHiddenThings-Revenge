@@ -6,7 +6,8 @@
 // own mobile components. It opens from the profile ⋯ menu (profile.jsx). The message long-press menu
 // only gets the "tooltip" timeout row, which opens it too.
 import { getComponents } from './components'
-import { displayName, memberInfo, serverInfo, timeLeft } from './info'
+import { banUser, blockedReason, confirmAction, kickUser, removeTimeout, TIMEOUT_PRESETS, timeoutUser } from './actions'
+import { displayName, memberInfo, timeLeft } from './info'
 import { addUnpatch, findName, findProps, localDate, logger, React, ReactNative, storage, Stores } from './shared'
 
 const { getAssetIDByName } = vendetta.ui.assets
@@ -21,14 +22,15 @@ function Icon({ name }) {
 	return id && TableRow?.Icon ? <TableRow.Icon source={id} /> : null
 }
 
-// Re-renders every second so the countdown moves, like Discord's own timeout countdown
-function useTicker() {
-	const [now, setNow] = React.useState(Date.now())
+// Re-renders when Discord updates the member, e.g. after a timeout is applied
+function useMemberUpdates() {
+	const [, force] = React.useState(0)
 	React.useEffect(() => {
-		const id = setInterval(() => setNow(Date.now()), 1000)
-		return () => clearInterval(id)
+		const store = Stores.GuildMemberStore
+		const update = () => force(n => n + 1)
+		store?.addChangeListener?.(update)
+		return () => store?.removeChangeListener?.(update)
 	}, [])
-	return now
 }
 
 function InfoGroup({ title, rows }) {
@@ -43,22 +45,111 @@ function InfoGroup({ title, rows }) {
 	)
 }
 
-const SERVER_ROWS = ['Invites paused', 'DMs paused', 'Raid detected', 'DM spam detected', 'Verification level', 'Explicit media filter']
+// Only this row ticks every second, so the rest of the sheet doesn't re-render and jump around
+function TimeoutRow({ guildId, userId }) {
+	const { TableRow } = getComponents()
+	const [now, setNow] = React.useState(Date.now())
+	const left = timeLeft(guildId, userId, now)
+	React.useEffect(() => {
+		if (!left) return
+		const id = setInterval(() => setNow(Date.now()), 1000)
+		return () => clearInterval(id)
+	}, [!!left])
+
+	return (
+		<TableRow
+			label={left ? `Timed out · ${left.text}` : 'Not timed out'}
+			subLabel={left ? `Ends ${localDate(left.end, 'f', now)}` : undefined}
+			icon={<Icon name={left ? 'ClockWarningIcon' : 'ClockIcon'} />}
+		/>
+	)
+}
+
+// A moderation row, greyed out with the reason when you can't do it
+function ActionRow({ label, icon, blocked, onPress, danger }) {
+	const { TableRow } = getComponents()
+	return (
+		<TableRow
+			label={label}
+			subLabel={blocked ?? undefined}
+			icon={<Icon name={icon} />}
+			variant={danger && !blocked ? 'danger' : undefined}
+			disabled={!!blocked}
+			arrow={!blocked}
+			onPress={blocked ? undefined : onPress}
+		/>
+	)
+}
+
+function Actions({ guildId, userId, name }) {
+	const { TableRowGroup, TableRow } = getComponents()
+	const [picking, setPicking] = React.useState(false)
+	const timedOut = !!timeLeft(guildId, userId)
+	const timeoutBlocked = blockedReason(guildId, userId, 'MODERATE_MEMBERS')
+
+	return (
+		<TableRowGroup title="Actions">
+			{timedOut ? (
+				<ActionRow
+					label="Remove Timeout"
+					icon="ClockIcon"
+					blocked={timeoutBlocked}
+					onPress={() => confirmAction({ title: `Remove timeout for ${name}?`, confirmText: 'Remove', run: r => removeTimeout(guildId, userId, r), done: 'Timeout removed' })}
+				/>
+			) : (
+				<ActionRow label="Timeout" icon="ClockWarningIcon" blocked={timeoutBlocked} onPress={() => setPicking(p => !p)} />
+			)}
+			{picking && !timedOut && !timeoutBlocked &&
+				TIMEOUT_PRESETS.map(([label, ms]) => (
+					<TableRow
+						key={label}
+						label={`    ${label}`}
+						onPress={() => {
+							setPicking(false)
+							confirmAction({ title: `Timeout ${name} for ${label}?`, confirmText: 'Timeout', run: r => timeoutUser(guildId, userId, ms, r), done: `Timed out for ${label}` })
+						}}
+					/>
+				))}
+			<ActionRow
+				label="Kick"
+				icon="LeaveIcon"
+				danger
+				blocked={blockedReason(guildId, userId, 'KICK_MEMBERS')}
+				onPress={() => confirmAction({ title: `Kick ${name}?`, confirmText: 'Kick', run: r => kickUser(guildId, userId, r), done: `Kicked ${name}` })}
+			/>
+			<ActionRow
+				label="Ban"
+				icon="HammerIcon"
+				danger
+				blocked={blockedReason(guildId, userId, 'BAN_MEMBERS')}
+				onPress={() => confirmAction({ title: `Ban ${name}?`, confirmText: 'Ban', run: r => banUser(guildId, userId, r), done: `Banned ${name}` })}
+			/>
+		</TableRowGroup>
+	)
+}
+
+let useInsets
+function getInsets() {
+	if (!useInsets) {
+		const hook = bunny.metro.common.components?.useSafeAreaInsets
+		useInsets = typeof hook === 'function' ? hook : () => ({ bottom: 0 })
+	}
+	return useInsets
+}
 
 export function ModViewSheet({ guildId, userId }) {
 	const { ActionSheet, Stack, Text, TableRowGroup, TableRow } = getComponents()
 	const { ScrollView, View } = ReactNative
-	const now = useTicker()
+	const insets = getInsets()()
+	useMemberUpdates()
 
 	const { name, username } = displayName(userId)
-	const member = memberInfo(guildId, userId, localDate, now)
-	const left = timeLeft(guildId, userId, now)
-	const server = storage.showInvitesPaused ? (serverInfo(guildId, localDate, now) ?? []).filter(r => SERVER_ROWS.includes(r[0])) : []
+	const member = memberInfo(guildId, userId, localDate)
 	const clipboard = vendetta.metro.common.clipboard
 
 	return (
 		<ActionSheet>
-			<ScrollView style={{ maxHeight: 560 }}>
+			<ScrollView contentContainerStyle={{ paddingBottom: (insets?.bottom ?? 0) + 24 }}>
 				<View style={{ paddingVertical: 16 }}>
 					<Text variant="heading-lg/bold">Mod View</Text>
 					<Text variant="text-md/medium" color="text-muted">
@@ -68,11 +159,7 @@ export function ModViewSheet({ guildId, userId }) {
 				</View>
 				<Stack spacing={16}>
 					<TableRowGroup title="Timeout">
-						<TableRow
-							label={left ? `Timed out · ${left.text}` : 'Not timed out'}
-							subLabel={left ? `Ends ${localDate(left.end, 'f', now)}` : undefined}
-							icon={<Icon name={left ? 'ClockWarningIcon' : 'ClockIcon'} />}
-						/>
+						<TimeoutRow guildId={guildId} userId={userId} />
 					</TableRowGroup>
 					{member ? (
 						<InfoGroup title="Member" rows={member} />
@@ -81,7 +168,7 @@ export function ModViewSheet({ guildId, userId }) {
 							<TableRow label="Discord hasn't sent this member's info yet" subLabel="Open their profile once and try again" />
 						</TableRowGroup>
 					)}
-					<InfoGroup title="Server" rows={server} />
+					{member && <Actions guildId={guildId} userId={userId} name={name} />}
 					<TableRowGroup>
 						<TableRow
 							label="Copy User ID"
@@ -93,7 +180,6 @@ export function ModViewSheet({ guildId, userId }) {
 						/>
 					</TableRowGroup>
 				</Stack>
-				<View style={{ height: 24 }} />
 			</ScrollView>
 		</ActionSheet>
 	)
