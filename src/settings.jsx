@@ -55,7 +55,7 @@ export default function Settings() {
 						setting="showTimeouts"
 						icon="ClockWarningIcon"
 						label="Show member timeouts"
-						subLabel="Show who's timed out and how long they have left, even if you can't moderate them"
+						subLabel="Shows Discord's timeout icon and how long is left on their messages, even if you can't moderate them"
 					/>
 					<Switch
 						setting="showInvitesPaused"

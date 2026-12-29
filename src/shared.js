@@ -77,6 +77,7 @@ export const Stores = {
 	get GuildMemberStore() { return findStore('GuildMemberStore') },
 	get MessageStore() { return findStore('MessageStore') },
 	get SelectedGuildStore() { return findStore('SelectedGuildStore') },
+	get SelectedChannelStore() { return findStore('SelectedChannelStore') },
 	get ThemeStore() { return findStore('ThemeStore') },
 	get VoiceStateStore() { return findStore('VoiceStateStore') },
 }

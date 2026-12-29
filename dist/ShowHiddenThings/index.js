@@ -122,6 +122,9 @@
     get SelectedGuildStore() {
       return findStore("SelectedGuildStore");
     },
+    get SelectedChannelStore() {
+      return findStore("SelectedChannelStore");
+    },
     get ThemeStore() {
       return findStore("ThemeStore");
     },
@@ -973,7 +976,7 @@
         setting: "showTimeouts",
         icon: "ClockWarningIcon",
         label: "Show member timeouts",
-        subLabel: "Show who's timed out and how long they have left, even if you can't moderate them"
+        subLabel: "Shows Discord's timeout icon and how long is left on their messages, even if you can't moderate them"
       }
     ), /* @__PURE__ */ React.createElement(
       Switch,
@@ -1115,42 +1118,99 @@
     if (storage.timeoutShowEndTime) line += ` (until ${formatClock(end, now)})`;
     return line;
   }
+  var UPDATE_CHANGE_TYPE = 2;
+  var LIVE_MESSAGES = 50;
+  var changed = /* @__PURE__ */ new Set();
+  var showing = /* @__PURE__ */ new Map();
+  var iconKeysLogged = false;
+  function showTimeoutIcon(message) {
+    const keys = Object.keys(message).filter((k) => /communication_?disabled/i.test(k) && typeof message[k] === "boolean");
+    if (!iconKeysLogged) {
+      iconKeysLogged = true;
+      logger.log(`[ShowHiddenThings] timeout icon fields: ${keys.join(", ") || `none, row has: ${Object.keys(message).join(", ")}`}`);
+    }
+    if (!keys.length) return message;
+    const out = Object.assign({}, message);
+    for (const k of keys) out[k] = true;
+    return out;
+  }
+  function wantsCountdown(record) {
+    if (storage.timeoutPosition === "line" && !storage.timeoutFirstMessageOnly) return true;
+    return !record || startsGroup(record);
+  }
   function addTimeoutLine(args, row, now = Date.now()) {
-    var _a, _b, _c, _d, _e, _f, _g;
-    if (!storage.showTimeouts || storage.displayStyle !== "inline") return row;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     if ((row == null ? void 0 : row.type) !== MESSAGE_ROW_TYPE || !row.message) return row;
+    const id = row.message.id;
+    if (changed.delete(id)) row = Object.assign({}, row, { changeType: UPDATE_CHANGE_TYPE });
+    if (!storage.showTimeouts) return row;
     const record = (_a = args == null ? void 0 : args[0]) == null ? void 0 : _a.message;
     const guildId = (_d = row.message.guildId) != null ? _d : (_c = (_b = Stores.ChannelStore) == null ? void 0 : _b.getChannel(record == null ? void 0 : record.channel_id)) == null ? void 0 : _c.guild_id;
     const authorId = (_f = row.message.authorId) != null ? _f : (_e = record == null ? void 0 : record.author) == null ? void 0 : _e.id;
     if (!guildId || !authorId) return row;
     const end = timeoutEnd((_g = Stores.GuildMemberStore) == null ? void 0 : _g.getMember(guildId, authorId), now);
-    if (!end) return row;
-    if (storage.timeoutPosition !== "line" && !row.message.tagText) {
-      const colors = timeoutColors();
-      return Object.assign({}, row, {
-        message: Object.assign({}, row.message, {
+    if (!end) {
+      showing.delete(id);
+      return row;
+    }
+    let message = showTimeoutIcon(row.message);
+    showing.delete(id);
+    if (storage.displayStyle === "inline" && wantsCountdown(record)) {
+      showing.set(id, { channelId: (_h = record == null ? void 0 : record.channel_id) != null ? _h : row.message.channelId, guildId });
+      if (storage.timeoutPosition !== "line" && !message.tagText) {
+        const colors = timeoutColors();
+        message = Object.assign({}, message, {
           tagText: timeoutText(end, now),
           tagTextColor: colors.text,
           tagBackgroundColor: colors.background,
           tagVerified: false,
           tagType: void 0
-        })
-      });
-    }
-    if (storage.timeoutFirstMessageOnly && record && !startsGroup(record)) return row;
-    const content = Array.isArray(row.message.content) ? row.message.content : [];
-    return Object.assign({}, row, {
-      message: Object.assign({}, row.message, {
-        content: [{ type: "text", content: `${timeoutLine(end, now)}
+        });
+      } else {
+        const content = Array.isArray(message.content) ? message.content : [];
+        message = Object.assign({}, message, {
+          content: [{ type: "text", content: `${timeoutLine(end, now)}
 ` }, ...content]
-      })
-    });
+        });
+      }
+    }
+    return message === row.message ? row : Object.assign({}, row, { message });
+  }
+  function rerender(channelId, messageId, guildId) {
+    changed.add(messageId);
+    vendetta.metro.common.FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", guildId, message: { id: messageId, channel_id: channelId } });
+  }
+  function tick(now = Date.now()) {
+    var _a, _b, _c, _d, _e, _f;
+    if (!storage.showTimeouts) return;
+    const channelId = (_b = (_a = Stores.SelectedChannelStore) == null ? void 0 : _a.getChannelId) == null ? void 0 : _b.call(_a);
+    const guildId = channelId && ((_d = (_c = Stores.ChannelStore) == null ? void 0 : _c.getChannel(channelId)) == null ? void 0 : _d.guild_id);
+    if (!guildId) return;
+    const list = messageList(channelId).slice(-LIVE_MESSAGES);
+    for (const record of list) {
+      const timedOut = timeoutEnd((_f = Stores.GuildMemberStore) == null ? void 0 : _f.getMember(guildId, (_e = record.author) == null ? void 0 : _e.id), now) > 0;
+      if (timedOut && storage.displayStyle === "inline" && wantsCountdown(record) || showing.has(record.id)) {
+        rerender(channelId, record.id, guildId);
+      }
+    }
   }
   function patchTimeouts() {
     var _a;
     const RowManager = findName("RowManager");
     if (!((_a = RowManager == null ? void 0 : RowManager.prototype) == null ? void 0 : _a.generate)) throw new Error("RowManager.generate not found");
     addUnpatch(vendetta.patcher.after("generate", RowManager.prototype, (args, row) => addTimeoutLine(args, row)));
+    const timer = setInterval(() => {
+      try {
+        tick();
+      } catch (e) {
+        logger.error("[ShowHiddenThings] countdown update failed", e);
+      }
+    }, 1e3);
+    addUnpatch(() => {
+      clearInterval(timer);
+      changed.clear();
+      showing.clear();
+    });
   }
 
   // src/index.js

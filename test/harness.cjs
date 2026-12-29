@@ -70,6 +70,7 @@ const Stores = {
 	UserStore: { getCurrentUser: () => ({ id: me.id }), getUser: id => ({ id, username: id + '_name', globalName: id === 'timedout' ? 'Timed Out Guy' : null }) },
 	MessageStore: { getMessages: () => ({ toArray: () => msgs }) },
 	ThemeStore: { theme: 'dark' },
+	SelectedChannelStore: { getChannelId: () => CHANNEL },
 	VoiceStateStore: { getVoiceStatesForChannel: id => (id === 'v2' ? { u1: {} } : {}) },
 }
 
@@ -78,7 +79,7 @@ const Stores = {
 function RowManager() {}
 RowManager.prototype.generate = function ({ message }) {
 	if (message.__row) return message.__row
-	return { type: 1, message: { id: message.id, authorId: message.author.id, guildId: GUILD, content: Object.freeze([{ type: 'text', content: 'hello' }]) } }
+	return { type: 1, message: { id: message.id, authorId: message.author.id, guildId: GUILD, communicationDisabled: false, content: Object.freeze([{ type: 'text', content: 'hello' }]) } }
 }
 
 const VIEW_CHANNEL = 1n << 10n
@@ -215,10 +216,11 @@ const storage = new Proxy({}, {
 let lastAlert
 const toasts = []
 const flux = {}
+const dispatched = []
 const FluxDispatcher = {
 	subscribe: (t, f) => (flux[t] = flux[t] || new Set()).add(f),
 	unsubscribe: (t, f) => flux[t]?.delete(f),
-	dispatch: p => flux[p.type]?.forEach(f => f(p)),
+	dispatch: p => { dispatched.push(p); flux[p.type]?.forEach(f => f(p)) },
 }
 const clipboard = { setString: v => (clipboard.value = v) }
 
@@ -297,7 +299,7 @@ const run = async (name, args = []) => {
 
 	await test('default: red tag next to the name, Vencord format, content untouched', () => {
 		const row = gen(m1)
-		assert.match(tagOf(row), /^04m 1\ds timeout remaining$/)
+		assert.match(tagOf(row), /^04m \d\ds timeout remaining$/)
 		assert.strictEqual(row.message.tagTextColor, 'color(#da373c)', 'theme red, alpha stripped')
 		assert.strictEqual(row.message.tagBackgroundColor, 'color(rgba(218, 55, 60, 0.12))')
 		assert.strictEqual(row.message.tagVerified, false)
@@ -306,23 +308,59 @@ const run = async (name, args = []) => {
 		assert.strictEqual(tagOf(gen(m6)), undefined, 'expired')
 	})
 
+	await test("Discord's timeout icon flag is turned on for timed out members", () => {
+		assert.strictEqual(gen(m1).message.communicationDisabled, true)
+		assert.strictEqual(gen(m2).message.communicationDisabled, true, 'icon on grouped messages too, tag only on group starts')
+		assert.strictEqual(tagOf(gen(m2)), undefined)
+		assert.strictEqual(gen(m3).message.communicationDisabled, false)
+		assert(logs.some(l => l[1] === '[ShowHiddenThings] timeout icon fields: communicationDisabled'))
+	})
+
+	await test('live countdown: redraws timed out group starts every tick, marks rows changed', async () => {
+		dispatched.length = 0
+		await new Promise(r => setTimeout(r, 1100))
+		const ids = dispatched.filter(d => d.type === 'MESSAGE_UPDATE').map(d => d.message.id)
+		for (const m of [m1, m4, m5]) assert(ids.includes(m.id), 'group start redrawn')
+		assert(!ids.includes(m2.id), 'grouped message not redrawn')
+		assert(!ids.includes(m3.id), 'not timed out')
+		assert.deepStrictEqual(dispatched.find(d => d.message?.id === m1.id), { type: 'MESSAGE_UPDATE', guildId: GUILD, message: { id: m1.id, channel_id: CHANNEL } })
+		assert.strictEqual(gen(m1).changeType, 2, 'marked changed so native binds it again')
+		assert.strictEqual(gen(m1).changeType, undefined, 'only once')
+	})
+
+	await test('live countdown: removed once the timeout ends', async () => {
+		gen(m1)
+		const orig = members.timedout.communicationDisabledUntil
+		members.timedout.communicationDisabledUntil = new Date(Date.now() - 1000).toISOString()
+		dispatched.length = 0
+		await new Promise(r => setTimeout(r, 1100))
+		assert(dispatched.some(d => d.message?.id === m1.id), 'redrawn to remove it')
+		const row = gen(m1)
+		assert.strictEqual(tagOf(row), undefined)
+		assert.strictEqual(row.message.communicationDisabled, false)
+		dispatched.length = 0
+		await new Promise(r => setTimeout(r, 1100))
+		assert(!dispatched.some(d => d.message?.id === m1.id), 'stops once gone')
+		members.timedout.communicationDisabledUntil = orig
+	})
+
 	await test('tag spot taken by a bot tag: falls back to a line', () => {
 		const botRow = { type: 1, message: { id: m1.id, authorId: 'timedout', guildId: GUILD, tagText: 'APP', content: [{ type: 'text', content: 'hello' }] } }
 		const row = gen({ ...m1, __row: botRow })
 		assert.strictEqual(tagOf(row), 'APP')
-		assert.match(firstText(row), /^04m 1\ds timeout remaining \(until /)
+		assert.match(firstText(row), /^04m \d\ds timeout remaining \(until /)
 	})
 
 	await test('above-the-message position: line on group starts, options work', () => {
 		storage.timeoutPosition = 'line'
-		assert.match(firstText(gen(m1)), /^04m 1\ds timeout remaining \(until \d{1,2}:\d\d [AP]M\)\n$/)
+		assert.match(firstText(gen(m1)), /^04m \d\ds timeout remaining \(until \d{1,2}:\d\d [AP]M\)\n$/)
 		assert.strictEqual(tagOf(gen(m1)), undefined)
 		assert.strictEqual(firstText(gen(m2)), 'hello', 'grouped')
 		assert.match(firstText(gen(m4)), /timeout remaining/)
 		assert.match(firstText(gen(m5)), /timeout remaining/)
 		storage.timeoutFirstMessageOnly = false
 		storage.timeoutShowEndTime = false
-		assert.match(firstText(gen(m2)), /^04m 1\ds timeout remaining\n$/)
+		assert.match(firstText(gen(m2)), /^04m \d\ds timeout remaining\n$/)
 		storage.timeoutFirstMessageOnly = true
 		storage.timeoutShowEndTime = true
 		storage.timeoutPosition = 'name'
@@ -356,7 +394,7 @@ const run = async (name, args = []) => {
 	await test('/modview shows timeout, join, role, flags, screening', async () => {
 		const out = await run('modview', [{ name: 'user', value: 'timedout' }])
 		assert.match(out, /\*\*Mod view: Timed Out Guy\*\* \(@timedout_name\)/)
-		assert.match(out, /Timed out:\*\* 04m 1\ds timeout remaining, ends <t:\d+:f> \(<t:\d+:R>\)/)
+		assert.match(out, /Timed out:\*\* 04m \d\ds timeout remaining, ends <t:\d+:f> \(<t:\d+:R>\)/)
 		assert.match(out, /Joined server:\*\* <t:\d+:D>/)
 		assert.match(out, /Highest role:\*\* Regular \(2 total\)/)
 		assert.match(out, /Nickname:\*\* Naughty/)
@@ -392,7 +430,7 @@ const run = async (name, args = []) => {
 		assert.match(out, /Timed out members \(2\)/)
 		assert(out.indexOf('<@timedout>') < out.indexOf('<@later>'))
 		assert(!out.includes('<@expired>'))
-		assert.match(out, /<@later>: 02d 00h 00m 00s timeout remaining/)
+		assert.match(out, /<@later>: 0[12]d \d\dh \d\dm \d\ds timeout remaining/)
 	})
 
 	await test('commands hide when disabled (Revenge shows on shouldHide() === true)', () => {
@@ -447,7 +485,8 @@ const run = async (name, args = []) => {
 		assert.strictEqual(tagOf(gen(m1)), undefined, 'nothing in chat')
 		const tr = sheetFor(m1)
 		const rows = rowsIn(tr)
-		assert.deepStrictEqual(rows.map(r => r.label.replace(/\d+s/, 'Xs')), ['Reply', '04m Xs timeout remaining', 'Copy Text'])
+		assert.strictEqual(rows.length, 3)
+		assert.match(rows[1].label, /^04m \d\ds timeout remaining$/)
 		assert.strictEqual(rows[1].variant, 'danger')
 		assert.match(rows[1].subLabel, /^Ends \d+ \w+ \d{4}, \d{1,2}:\d\d [AP]M$/)
 		assert.deepStrictEqual(rowsIn(sheetFor(m3)).map(r => r.label), ['Reply', 'Copy Text'], 'only for timed out members')
@@ -472,8 +511,8 @@ const run = async (name, args = []) => {
 		const tr = renderSheet({ guildId: GUILD, userId: 'timedout' })
 		const rows = tableRows(tr)
 		const get = l => rows.find(r => r.label === l)
-		assert.match(rows[0].label, /^04m 1\ds timeout remaining$/)
-		assert.match(get('Joined server').subLabel, /\d+ \w+ \d{4} \(1d ago\)/)
+		assert.match(rows[0].label, /^04m \d\ds timeout remaining$/)
+		assert.match(get('Joined server').subLabel, /\d+ \w+ \d{4} \(1d( \d+s)? ago\)/)
 		assert.strictEqual(get('Highest role').subLabel, 'Regular (2 total)')
 		assert.strictEqual(get('Flags').subLabel, 'Rejoined the server, Bypasses verification')
 		for (const l of ['Invites paused', 'DMs paused', 'Verification level']) assert(!get(l), l + ' should not be in mod view')

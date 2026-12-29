@@ -20,7 +20,7 @@ Tap **⋯** on anyone's profile in a server and tap **Mod View**. It shows what 
 Below that are **Timeout / Remove Timeout, Kick and Ban**. They're greyed out with the reason when you can't use them: missing permission, their highest role is the same as or above yours, the server owner, or yourself. Each one asks for an optional audit log reason before it goes through. They send the same requests Discord's own buttons do, so Discord still checks your permissions.
 
 **Timeouts** (ShowHiddenThings "Show member timeouts" + ShowTimeoutDuration)
-Same format as Vencord's ShowTimeoutDuration: red `59m 05s timeout remaining` next to the name of anyone timed out. It uses the tag spot next to the name (where BOT and APP tags go), in Discord's own red for your theme.
+Like Vencord: Discord's own timeout icon next to the name of anyone timed out, then a red `59m 05s timeout remaining` that counts down live. It's on every message group from them in the open channel, including ones sent before the timeout, and disappears when the timeout ends. The countdown uses the tag spot next to the name (where BOT and APP tags go), in Discord's own red for your theme.
 
 Vencord's "How to display the timeout duration" option is here too:
 - **In chat** (default): next to the name. You can switch it to a line above the message instead, with options for every message and the end time.
@@ -39,7 +39,7 @@ Shows channels you can't access and who's in hidden voice channels, with Vencord
 
 | Vencord | Here | Why |
 |---|---|---|
-| Live countdown next to the timeout icon | Red tag next to the name | Mobile chat is drawn natively and classic Revenge can't add native views like Revenge Next does. The time is worked out when Discord draws the message, so it doesn't tick every second |
+| Live countdown next to the timeout icon | Live countdown in the tag spot next to the name | Mobile chat is drawn natively and classic Revenge can't add native views like Revenge Next does. Messages are redrawn every second instead, the same way Revenge Next's message logger refreshes rows |
 | Timeout tooltip | Row in the long-press menu | No hover on a phone |
 | Discord's own Mod View item forced on | Mod View in the profile ⋯ menu, opening the plugin's own sheet | Discord mobile has no Mod View page at all (mods only get timeout/kick/ban buttons), so it's rebuilt with Discord's mobile components |
 | Invites paused tooltip in the server list | Toast + /hiddeninfo | Mobile's server list has no tooltips |
@@ -55,7 +55,7 @@ Every part logs whether it loaded. With Termux on a rooted phone:
 su -c "logcat -d" | grep ShowHiddenThings
 ```
 
-You'll see `[ShowHiddenThings] timeouts in chat: ok` and so on. If one says `failed`, that's the part Discord changed. Open an issue with that line.
+You'll see `[ShowHiddenThings] timeouts in chat: ok` and so on. `timeout icon fields:` shows which field turned on Discord's timeout icon. If it says `none`, the line after it lists what the row has. If one says `failed`, that's the part Discord changed. Open an issue with that line.
 
 ## Building
 
