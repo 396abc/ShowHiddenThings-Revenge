@@ -58,7 +58,7 @@ function TimeoutRow({ guildId, userId }) {
 
 	return (
 		<TableRow
-			label={left ? `Timed out · ${left.text}` : 'Not timed out'}
+			label={left ? left.text : 'Not timed out'}
 			subLabel={left ? `Ends ${localDate(left.end, 'f', now)}` : undefined}
 			icon={<Icon name={left ? 'ClockWarningIcon' : 'ClockIcon'} />}
 		/>
@@ -205,7 +205,7 @@ export function LongPressRows({ guildId, userId, onClose }) {
 	return (
 		<ActionSheetRow.Group>
 			<ActionSheetRow
-				label={`Timed out · ${left.text}`}
+				label={left.text}
 				subLabel={`Ends ${localDate(left.end, 'f')}`}
 				variant="danger"
 				icon={<Icon name="ClockWarningIcon" />}

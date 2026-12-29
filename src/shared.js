@@ -16,6 +16,8 @@ export const DEFAULTS = {
 	showModView: true,
 	// ShowTimeoutDuration: 'inline' (next to the name) or 'tooltip' (shown when you long press)
 	displayStyle: 'inline',
+	// 'name': red tag next to the name like Vencord. 'line': a line above the message
+	timeoutPosition: 'name',
 	timeoutFirstMessageOnly: true,
 	timeoutShowEndTime: true,
 	// ShowHiddenChannels. Off by default, it changes how Discord checks channel access.
@@ -75,6 +77,7 @@ export const Stores = {
 	get GuildMemberStore() { return findStore('GuildMemberStore') },
 	get MessageStore() { return findStore('MessageStore') },
 	get SelectedGuildStore() { return findStore('SelectedGuildStore') },
+	get ThemeStore() { return findStore('ThemeStore') },
 	get VoiceStateStore() { return findStore('VoiceStateStore') },
 }
 
@@ -153,6 +156,20 @@ export function formatClock(ms, now = Date.now()) {
 	if (new Date(now).toDateString() === d.toDateString()) return time
 	const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 	return `${d.getDate()} ${months[d.getMonth()]}, ${time}`
+}
+
+// Same format as the Vencord and Revenge Next plugins: "59m 05s", "01h 00m 00s", "2d 03h 00m 00s".
+// Leading zero units are dropped, the rest are padded to two digits.
+export function formatTimeout(ms) {
+	let total = Math.max(1, Math.ceil(ms / 1000))
+	const units = [
+		[Math.floor(total / 86400), 'd'],
+		[Math.floor(total / 3600) % 24, 'h'],
+		[Math.floor(total / 60) % 60, 'm'],
+		[total % 60, 's'],
+	]
+	while (units.length > 1 && units[0][0] === 0) units.shift()
+	return units.map(([v, u]) => `${String(v).padStart(2, '0')}${u}`).join(' ')
 }
 
 // Discord timestamp markdown, which bot messages render and keep counting live

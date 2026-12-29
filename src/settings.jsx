@@ -76,19 +76,30 @@ export default function Settings() {
 						setting="displayStyle"
 						title="How to display the timeout duration"
 						options={[
-							['inline', 'Next to the name', 'A line above their messages in chat'],
+							['inline', 'In chat', 'Shown on their messages, like next to the timeout icon on desktop'],
 							['tooltip', 'In the long-press menu', "Mobile's version of the tooltip. Long press their message to see it"],
 						]}
 					/>
 				)}
 
 				{storage.showTimeouts && storage.displayStyle === 'inline' && (
-					<TableRowGroup title="Timeout line">
+					<Choice
+						setting="timeoutPosition"
+						title="Where to show it"
+						options={[
+							['name', 'Next to the name', 'Red "59m 05s timeout remaining" where BOT tags go, like Vencord'],
+							['line', 'Above the message', 'A line at the top of their message'],
+						]}
+					/>
+				)}
+
+				{storage.showTimeouts && storage.displayStyle === 'inline' && storage.timeoutPosition === 'line' && (
+					<TableRowGroup title="Line above the message">
 						<Switch
 							setting="timeoutFirstMessageOnly"
 							icon="ChatIcon"
 							label="Only on the first message of a group"
-							subLabel="Only where the name shows, like Discord's icon. Off puts it on every message"
+							subLabel="Only where the name shows. Off puts it on every message"
 						/>
 						<Switch
 							setting="timeoutShowEndTime"

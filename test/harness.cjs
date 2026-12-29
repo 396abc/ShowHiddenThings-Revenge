@@ -69,6 +69,7 @@ const Stores = {
 	GuildRoleStore: { getRole: (g, id) => roles[id] },
 	UserStore: { getCurrentUser: () => ({ id: me.id }), getUser: id => ({ id, username: id + '_name', globalName: id === 'timedout' ? 'Timed Out Guy' : null }) },
 	MessageStore: { getMessages: () => ({ toArray: () => msgs }) },
+	ThemeStore: { theme: 'dark' },
 	VoiceStateStore: { getVoiceStatesForChannel: id => (id === 'v2' ? { u1: {} } : {}) },
 }
 
@@ -234,17 +235,17 @@ const vendetta = {
 		findByProps: (...p) => byProps[p.join(',')],
 		findByName: (name, def = true) => (name === 'RowManager' ? RowManager : name === 'MessagesWrapperConnected' && !def ? MessagesWrapper : name === 'LongPressMessageActionSheet' && !def ? LongPressModule : undefined),
 		findByStoreName: name => Stores[name],
-		common: { React, ReactNative: { ScrollView: mk('ScrollView'), View: mk('View'), Text: mk('Text') }, constants: { Permissions: { VIEW_CHANNEL, KICK_MEMBERS: KICK, BAN_MEMBERS: BAN, MODERATE_MEMBERS: MODERATE } }, FluxDispatcher, clipboard },
+		common: { React, ReactNative: { ScrollView: mk('ScrollView'), View: mk('View'), Text: mk('Text'), processColor: c => 'color(' + c + ')' }, constants: { Permissions: { VIEW_CHANNEL, KICK_MEMBERS: KICK, BAN_MEMBERS: BAN, MODERATE_MEMBERS: MODERATE } }, FluxDispatcher, clipboard },
 	},
 	commands: { registerCommand },
 	storage: { useProxy },
-	ui: { alerts: { showInputAlert: o => (lastAlert = o) }, assets: { getAssetIDByName: () => 1 }, toasts: { showToast: (text, icon) => toasts.push(text) } },
+	ui: { semanticColors: { TEXT_FEEDBACK_CRITICAL: 'crit' }, alerts: { showInputAlert: o => (lastAlert = o) }, assets: { getAssetIDByName: () => 1 }, toasts: { showToast: (text, icon) => toasts.push(text) } },
 }
 const sheetsShown = []
 global.bunny = {
 	metro: { common: { components }, findByFilePath: (p, def) => (p === 'modules/user_profile/native/UserProfileOverflowMenu.tsx' && !def && overflowLoaded ? OverflowMenuModule : undefined) },
 	utils: { lazy: { getProxyFactory: p => lazyFactories.get(p) } },
-	ui: { sheets: { showSheet: (key, Comp, props) => sheetsShown.push({ key, Comp, props }) } },
+	ui: { color: { resolveSemanticColor: t => (t === 'crit' ? '#da373cff' : undefined) }, sheets: { showSheet: (key, Comp, props) => sheetsShown.push({ key, Comp, props }) } },
 }
 
 // ---------- Load plugin exactly like Revenge's evalPlugin ----------
@@ -292,34 +293,56 @@ const run = async (name, args = []) => {
 		assert.strictEqual(storage.showHiddenChannels, false)
 	})
 
-	await test('timeout line on first message of a group, with time left and end time', () => {
+	const tagOf = row => row.message.tagText
+
+	await test('default: red tag next to the name, Vencord format, content untouched', () => {
 		const row = gen(m1)
-		assert.match(firstText(row), /^🔇 Timed out · 4m 1\ds left \(until \d{1,2}:\d\d [AP]M\)\n$/)
-		assert.strictEqual(row.message.content[1].content, 'hello', 'original content kept after the line')
+		assert.match(tagOf(row), /^04m 1\ds timeout remaining$/)
+		assert.strictEqual(row.message.tagTextColor, 'color(#da373c)', 'theme red, alpha stripped')
+		assert.strictEqual(row.message.tagBackgroundColor, 'color(rgba(218, 55, 60, 0.12))')
+		assert.strictEqual(row.message.tagVerified, false)
+		assert.deepStrictEqual(row.message.content.map(n => n.content), ['hello'])
+		assert.strictEqual(tagOf(gen(m3)), undefined, 'not timed out')
+		assert.strictEqual(tagOf(gen(m6)), undefined, 'expired')
 	})
 
-	await test('grouped message skipped, new groups get it', () => {
-		assert.strictEqual(firstText(gen(m2)), 'hello')
-		assert.match(firstText(gen(m4)), /Timed out/)
-		assert.match(firstText(gen(m5)), /Timed out/)
+	await test('tag spot taken by a bot tag: falls back to a line', () => {
+		const botRow = { type: 1, message: { id: m1.id, authorId: 'timedout', guildId: GUILD, tagText: 'APP', content: [{ type: 'text', content: 'hello' }] } }
+		const row = gen({ ...m1, __row: botRow })
+		assert.strictEqual(tagOf(row), 'APP')
+		assert.match(firstText(row), /^04m 1\ds timeout remaining \(until /)
 	})
 
-	await test('expired and never timed out members untouched', () => {
-		assert.strictEqual(firstText(gen(m3)), 'hello')
-		assert.strictEqual(firstText(gen(m6)), 'hello')
-	})
-
-	await test('every-message mode and no end time', () => {
+	await test('above-the-message position: line on group starts, options work', () => {
+		storage.timeoutPosition = 'line'
+		assert.match(firstText(gen(m1)), /^04m 1\ds timeout remaining \(until \d{1,2}:\d\d [AP]M\)\n$/)
+		assert.strictEqual(tagOf(gen(m1)), undefined)
+		assert.strictEqual(firstText(gen(m2)), 'hello', 'grouped')
+		assert.match(firstText(gen(m4)), /timeout remaining/)
+		assert.match(firstText(gen(m5)), /timeout remaining/)
 		storage.timeoutFirstMessageOnly = false
 		storage.timeoutShowEndTime = false
-		assert.match(firstText(gen(m2)), /^🔇 Timed out · 4m 1\ds left\n$/)
+		assert.match(firstText(gen(m2)), /^04m 1\ds timeout remaining\n$/)
 		storage.timeoutFirstMessageOnly = true
 		storage.timeoutShowEndTime = true
+		storage.timeoutPosition = 'name'
+	})
+
+	await test('format matches Vencord / Revenge Next', () => {
+		const fmt = ms => { const r = gen({ ...m1, __row: undefined }); return r }
+		const cases = [[5000, '05s'], [65000, '01m 05s'], [3600e3, '01h 00m 00s'], [2 * 86400e3 + 3 * 3600e3, '02d 03h 00m 00s']]
+		const orig = members.timedout.communicationDisabledUntil
+		for (const [ms, want] of cases) {
+			members.timedout.communicationDisabledUntil = new Date(Date.now() + ms - 50).toISOString()
+			assert.strictEqual(tagOf(gen(m1)), `${want} timeout remaining`)
+		}
+		members.timedout.communicationDisabledUntil = orig
+		assert(fmt)
 	})
 
 	await test('timeouts in chat can be switched off', () => {
 		storage.showTimeouts = false
-		assert.strictEqual(firstText(gen(m1)), 'hello')
+		assert.strictEqual(tagOf(gen(m1)), undefined)
 		storage.showTimeouts = true
 	})
 
@@ -333,7 +356,7 @@ const run = async (name, args = []) => {
 	await test('/modview shows timeout, join, role, flags, screening', async () => {
 		const out = await run('modview', [{ name: 'user', value: 'timedout' }])
 		assert.match(out, /\*\*Mod view: Timed Out Guy\*\* \(@timedout_name\)/)
-		assert.match(out, /Timed out:\*\* Yes, 4m 1\ds left, ends <t:\d+:f> \(<t:\d+:R>\)/)
+		assert.match(out, /Timed out:\*\* 04m 1\ds timeout remaining, ends <t:\d+:f> \(<t:\d+:R>\)/)
 		assert.match(out, /Joined server:\*\* <t:\d+:D>/)
 		assert.match(out, /Highest role:\*\* Regular \(2 total\)/)
 		assert.match(out, /Nickname:\*\* Naughty/)
@@ -369,7 +392,7 @@ const run = async (name, args = []) => {
 		assert.match(out, /Timed out members \(2\)/)
 		assert(out.indexOf('<@timedout>') < out.indexOf('<@later>'))
 		assert(!out.includes('<@expired>'))
-		assert.match(out, /<@later>: 2d left/)
+		assert.match(out, /<@later>: 02d 00h 00m 00s timeout remaining/)
 	})
 
 	await test('commands hide when disabled (Revenge shows on shouldHide() === true)', () => {
@@ -383,14 +406,19 @@ const run = async (name, args = []) => {
 		let tr
 		TestRenderer.act(() => { tr = TestRenderer.create(React.createElement(plugin.settings)) })
 		const labels = () => tr.root.findAll(n => n.props && n.props.label && (n.props.onValueChange || n.props.value !== undefined)).map(n => n.props.label)
-		for (const l of ['Show member timeouts', 'Show invites paused', 'Show Mod View in all servers', 'Next to the name', 'In the long-press menu', 'Only on the first message of a group', 'Show when it ends', 'Show hidden channels (experimental)', 'Enable commands'])
+		for (const l of ['Show member timeouts', 'Show invites paused', 'Show Mod View in all servers', 'In chat', 'In the long-press menu', 'Next to the name', 'Above the message', 'Show hidden channels (experimental)', 'Enable commands'])
 			assert(labels().includes(l), 'missing ' + l)
 		assert(!labels().includes('All hidden channels'), 'channel filter should only show when hidden channels is on')
 		const radio = () => tr.root.findAll(n => n.props && n.props.title === 'How to display the timeout duration' && n.props.onChange)[0]
 		TestRenderer.act(() => radio().props.onChange('tooltip'))
 		assert.strictEqual(storage.displayStyle, 'tooltip')
-		assert(!labels().includes('Show when it ends'), 'line options hide in tooltip mode')
+		assert(!labels().includes('Next to the name'), 'position hides in tooltip mode')
 		TestRenderer.act(() => radio().props.onChange('inline'))
+		assert(!labels().includes('Show when it ends'), 'line options hidden while next to the name')
+		const pos = tr.root.findAll(n => n.props && n.props.title === 'Where to show it' && n.props.onChange)[0]
+		TestRenderer.act(() => pos.props.onChange('line'))
+		assert(labels().includes('Only on the first message of a group') && labels().includes('Show when it ends'))
+		TestRenderer.act(() => pos.props.onChange('name'))
 		const hc = tr.root.findAll(n => n.props && n.props.label === 'Show hidden channels (experimental)' && n.props.onValueChange)[0]
 		TestRenderer.act(() => hc.props.onValueChange(true))
 		assert(labels().includes('Only voice and stage channels with people in them'))
@@ -416,10 +444,10 @@ const run = async (name, args = []) => {
 
 	await test('tooltip style: timeout row after quick actions, tapping it opens Mod View', async () => {
 		storage.displayStyle = 'tooltip'
-		assert.strictEqual(firstText(gen(m1)), 'hello', 'no line in chat')
+		assert.strictEqual(tagOf(gen(m1)), undefined, 'nothing in chat')
 		const tr = sheetFor(m1)
 		const rows = rowsIn(tr)
-		assert.deepStrictEqual(rows.map(r => r.label.replace(/\d+s/, 'Xs')), ['Reply', 'Timed out · 4m Xs left', 'Copy Text'])
+		assert.deepStrictEqual(rows.map(r => r.label.replace(/\d+s/, 'Xs')), ['Reply', '04m Xs timeout remaining', 'Copy Text'])
 		assert.strictEqual(rows[1].variant, 'danger')
 		assert.match(rows[1].subLabel, /^Ends \d+ \w+ \d{4}, \d{1,2}:\d\d [AP]M$/)
 		assert.deepStrictEqual(rowsIn(sheetFor(m3)).map(r => r.label), ['Reply', 'Copy Text'], 'only for timed out members')
@@ -444,7 +472,7 @@ const run = async (name, args = []) => {
 		const tr = renderSheet({ guildId: GUILD, userId: 'timedout' })
 		const rows = tableRows(tr)
 		const get = l => rows.find(r => r.label === l)
-		assert.match(rows[0].label, /^Timed out · 4m 1\ds left$/)
+		assert.match(rows[0].label, /^04m 1\ds timeout remaining$/)
 		assert.match(get('Joined server').subLabel, /\d+ \w+ \d{4} \(1d ago\)/)
 		assert.strictEqual(get('Highest role').subLabel, 'Regular (2 total)')
 		assert.strictEqual(get('Flags').subLabel, 'Rejoined the server, Bypasses verification')
@@ -601,7 +629,7 @@ const run = async (name, args = []) => {
 		await new Promise(r => setTimeout(r, 5))
 		let tr
 		TestRenderer.act(() => { tr = TestRenderer.create(mod.default({ message: m1, channel: channels[CHANNEL] })) })
-		assert(rowsIn(tr).some(r => /Timed out/.test(r.label)))
+		assert(rowsIn(tr).some(r => /timeout remaining/.test(r.label)))
 		plugin.onUnload()
 		LongPressModule = realModule
 		storage.displayStyle = 'inline'

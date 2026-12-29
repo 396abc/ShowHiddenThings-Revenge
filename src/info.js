@@ -1,7 +1,7 @@
 // Reads the member and server info that Discord sends to everyone but only shows to mods.
 // Used by the Mod View sheet and the slash commands, which format dates differently, so every
 // date is passed through `date(ms, style)`. Styles: 'D' date, 'f' date + time, 'R' relative.
-import { formatDuration, snowflakeTime, Stores, timeoutEnd, toMs } from './shared'
+import { formatDuration, formatTimeout, snowflakeTime, Stores, timeoutEnd, toMs } from './shared'
 
 // Guild member flags (https://discord.com/developers/docs/resources/guild#guild-member-object-guild-member-flags)
 const MEMBER_FLAGS = [
@@ -127,8 +127,8 @@ export function timedOutMembers(guildId, now = Date.now()) {
 		.sort((a, b) => a.end - b.end)
 }
 
-// "4m 12s left" or null
+// { end, text: "04m 12s timeout remaining" } or null
 export function timeLeft(guildId, userId, now = Date.now()) {
 	const end = timeoutEnd(Stores.GuildMemberStore?.getMember(guildId, userId), now)
-	return end ? { end, text: `${formatDuration(end - now)} left` } : null
+	return end ? { end, text: `${formatTimeout(end - now)} timeout remaining` } : null
 }

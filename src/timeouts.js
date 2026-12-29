@@ -4,8 +4,34 @@
 //
 // Mobile chat is drawn natively from rows that JS builds in RowManager.generate
 // (modules/messages/native/renderer/RowGenerator.tsx). Classic Revenge can't add native views like
-// Revenge Next's version does, so a line is added at the top of the message content instead.
-import { addUnpatch, findName, formatClock, formatDuration, snowflakeTime, storage, Stores, timeoutEnd } from './shared'
+// Revenge Next's version does. Instead it uses the tag next to the name (where BOT and APP tags go),
+// in red like Vencord: "59m 05s timeout remaining". The text is worked out when Discord builds the row.
+import { addUnpatch, findName, formatClock, formatTimeout, logger, ReactNative, snowflakeTime, storage, Stores, timeoutEnd } from './shared'
+
+// Discord's own "critical" red for the current theme, as the color number native wants
+const FALLBACK_RED = '#f23f43'
+let colorCache
+export function timeoutColors() {
+	const theme = Stores.ThemeStore?.theme
+	if (colorCache?.theme === theme) return colorCache
+	let hex = FALLBACK_RED
+	try {
+		const semantic = vendetta.ui.semanticColors ?? {}
+		const token = semantic.TEXT_FEEDBACK_CRITICAL ?? semantic.TEXT_DANGER
+		hex = (token && bunny.ui?.color?.resolveSemanticColor?.(token)) || FALLBACK_RED
+	} catch (e) {
+		logger.error('[ShowHiddenThings] theme color lookup failed', e)
+	}
+	const rgb = hex.replace('#', '').slice(0, 6)
+	const [r, g, b] = [0, 2, 4].map(i => parseInt(rgb.slice(i, i + 2), 16))
+	colorCache = {
+		theme,
+		text: ReactNative.processColor(`#${rgb}`),
+		// Faint version of the same red behind it, like Discord's badges
+		background: ReactNative.processColor(`rgba(${r}, ${g}, ${b}, 0.12)`),
+	}
+	return colorCache
+}
 
 const MESSAGE_ROW_TYPE = 1
 // Discord stops grouping messages from the same person after 7 minutes
@@ -35,8 +61,13 @@ export function startsGroup(message) {
 	}
 }
 
+export function timeoutText(end, now = Date.now()) {
+	return `${formatTimeout(end - now)} timeout remaining`
+}
+
+// Only used for the "above the message" position
 export function timeoutLine(end, now = Date.now()) {
-	let line = `🔇 Timed out · ${formatDuration(end - now)} left`
+	let line = timeoutText(end, now)
 	if (storage.timeoutShowEndTime) line += ` (until ${formatClock(end, now)})`
 	return line
 }
@@ -55,6 +86,21 @@ export function addTimeoutLine(args, row, now = Date.now()) {
 
 	const end = timeoutEnd(Stores.GuildMemberStore?.getMember(guildId, authorId), now)
 	if (!end) return row
+
+	// Next to the name, unless that spot is taken (bots and apps already have a tag there)
+	if (storage.timeoutPosition !== 'line' && !row.message.tagText) {
+		const colors = timeoutColors()
+		return Object.assign({}, row, {
+			message: Object.assign({}, row.message, {
+				tagText: timeoutText(end, now),
+				tagTextColor: colors.text,
+				tagBackgroundColor: colors.background,
+				tagVerified: false,
+				tagType: undefined,
+			}),
+		})
+	}
+
 	if (storage.timeoutFirstMessageOnly && record && !startsGroup(record)) return row
 
 	const content = Array.isArray(row.message.content) ? row.message.content : []

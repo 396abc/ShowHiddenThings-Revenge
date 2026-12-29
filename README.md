@@ -20,8 +20,10 @@ Tap **⋯** on anyone's profile in a server and tap **Mod View**. It shows what 
 Below that are **Timeout / Remove Timeout, Kick and Ban**. They're greyed out with the reason when you can't use them: missing permission, their highest role is the same as or above yours, the server owner, or yourself. Each one asks for an optional audit log reason before it goes through. They send the same requests Discord's own buttons do, so Discord still checks your permissions.
 
 **Timeouts** (ShowHiddenThings "Show member timeouts" + ShowTimeoutDuration)
-Two styles, same as Vencord's "How to display the timeout duration":
-- **Next to the name** (default): a line above their messages, e.g. `🔇 Timed out · 4m 12s left (until 3:45 PM)`. You can limit it to the first message of a group and hide the end time.
+Same format as Vencord's ShowTimeoutDuration: red `59m 05s timeout remaining` next to the name of anyone timed out. It uses the tag spot next to the name (where BOT and APP tags go), in Discord's own red for your theme.
+
+Vencord's "How to display the timeout duration" option is here too:
+- **In chat** (default): next to the name. You can switch it to a line above the message instead, with options for every message and the end time.
 - **In the long-press menu**: mobile's version of the tooltip. Long press their message and the time left is at the top. Tap it to open Mod View.
 
 **Invites paused** (ShowHiddenThings "Show invites paused")
@@ -37,7 +39,7 @@ Shows channels you can't access and who's in hidden voice channels, with Vencord
 
 | Vencord | Here | Why |
 |---|---|---|
-| Timeout icon + duration next to the name | Text line above the message | Mobile chat is drawn natively. Classic Revenge can't add native views like Revenge Next does. The time left is a snapshot from when the message loaded, the end time is always right |
+| Live countdown next to the timeout icon | Red tag next to the name | Mobile chat is drawn natively and classic Revenge can't add native views like Revenge Next does. The time is worked out when Discord draws the message, so it doesn't tick every second |
 | Timeout tooltip | Row in the long-press menu | No hover on a phone |
 | Discord's own Mod View item forced on | Mod View in the profile ⋯ menu, opening the plugin's own sheet | Discord mobile has no Mod View page at all (mods only get timeout/kick/ban buttons), so it's rebuilt with Discord's mobile components |
 | Invites paused tooltip in the server list | Toast + /hiddeninfo | Mobile's server list has no tooltips |

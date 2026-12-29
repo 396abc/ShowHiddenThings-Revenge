@@ -56,6 +56,8 @@
     showModView: true,
     // ShowTimeoutDuration: 'inline' (next to the name) or 'tooltip' (shown when you long press)
     displayStyle: "inline",
+    // 'name': red tag next to the name like Vencord. 'line': a line above the message
+    timeoutPosition: "name",
     timeoutFirstMessageOnly: true,
     timeoutShowEndTime: true,
     // ShowHiddenChannels. Off by default, it changes how Discord checks channel access.
@@ -120,6 +122,9 @@
     get SelectedGuildStore() {
       return findStore("SelectedGuildStore");
     },
+    get ThemeStore() {
+      return findStore("ThemeStore");
+    },
     get VoiceStateStore() {
       return findStore("VoiceStateStore");
     }
@@ -181,6 +186,17 @@
     if (new Date(now).toDateString() === d.toDateString()) return time;
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     return `${d.getDate()} ${months[d.getMonth()]}, ${time}`;
+  }
+  function formatTimeout(ms) {
+    let total = Math.max(1, Math.ceil(ms / 1e3));
+    const units = [
+      [Math.floor(total / 86400), "d"],
+      [Math.floor(total / 3600) % 24, "h"],
+      [Math.floor(total / 60) % 60, "m"],
+      [total % 60, "s"]
+    ];
+    while (units.length > 1 && units[0][0] === 0) units.shift();
+    return units.map(([v, u]) => `${String(v).padStart(2, "0")}${u}`).join(" ");
   }
   var ts = (ms, style = "f") => `<t:${Math.floor(ms / 1e3)}:${style}>`;
   function timeoutEnd(member, now = Date.now()) {
@@ -314,7 +330,7 @@
   function timeLeft(guildId, userId, now = Date.now()) {
     var _a;
     const end = timeoutEnd((_a = Stores.GuildMemberStore) == null ? void 0 : _a.getMember(guildId, userId), now);
-    return end ? { end, text: `${formatDuration(end - now)} left` } : null;
+    return end ? { end, text: `${formatTimeout(end - now)} timeout remaining` } : null;
   }
 
   // src/commands.js
@@ -331,7 +347,7 @@
     const rows = memberInfo(guildId, userId, date, now);
     if (!rows) return `**${name}** isn't a member of this server, or Discord hasn't sent their member info yet. Open their profile once and try again.`;
     const left = timeLeft(guildId, userId, now);
-    const timeout = left ? `Yes, ${left.text}, ends ${ts(left.end, "f")} (${ts(left.end, "R")})` : "No";
+    const timeout = left ? `${left.text}, ends ${ts(left.end, "f")} (${ts(left.end, "R")})` : "No";
     rows.splice(rows.findIndex((r) => r[0] === "Joined server") + 1, 0, ["Timed out", timeout]);
     return [`**Mod view: ${name}**${username && username !== name ? ` (@${username})` : ""}`, ...quote(rows)].join("\n");
   }
@@ -348,7 +364,7 @@
     if (!list.length) return "Nobody here is timed out (out of the members Discord has loaded for you).";
     return [
       `**Timed out members (${list.length})**`,
-      ...list.map((m) => `> <@${m.id}>: ${formatDuration(m.end - now)} left, ends ${ts(m.end, "R")}`),
+      ...list.map((m) => `> <@${m.id}>: ${formatTimeout(m.end - now)} timeout remaining, ends ${ts(m.end, "R")}`),
       "-# Only members Discord has loaded for you are listed."
     ].join("\n");
   }
@@ -657,7 +673,7 @@
     return /* @__PURE__ */ React.createElement(
       TableRow,
       {
-        label: left ? `Timed out \xB7 ${left.text}` : "Not timed out",
+        label: left ? left.text : "Not timed out",
         subLabel: left ? `Ends ${localDate(left.end, "f", now)}` : void 0,
         icon: /* @__PURE__ */ React.createElement(Icon, { name: left ? "ClockWarningIcon" : "ClockIcon" })
       }
@@ -766,7 +782,7 @@
     return /* @__PURE__ */ React.createElement(ActionSheetRow.Group, null, /* @__PURE__ */ React.createElement(
       ActionSheetRow,
       {
-        label: `Timed out \xB7 ${left.text}`,
+        label: left.text,
         subLabel: `Ends ${localDate(left.end, "f")}`,
         variant: "danger",
         icon: /* @__PURE__ */ React.createElement(Icon, { name: "ClockWarningIcon" }),
@@ -981,17 +997,27 @@
         setting: "displayStyle",
         title: "How to display the timeout duration",
         options: [
-          ["inline", "Next to the name", "A line above their messages in chat"],
+          ["inline", "In chat", "Shown on their messages, like next to the timeout icon on desktop"],
           ["tooltip", "In the long-press menu", "Mobile's version of the tooltip. Long press their message to see it"]
         ]
       }
-    ), storage.showTimeouts && storage.displayStyle === "inline" && /* @__PURE__ */ React.createElement(TableRowGroup, { title: "Timeout line" }, /* @__PURE__ */ React.createElement(
+    ), storage.showTimeouts && storage.displayStyle === "inline" && /* @__PURE__ */ React.createElement(
+      Choice,
+      {
+        setting: "timeoutPosition",
+        title: "Where to show it",
+        options: [
+          ["name", "Next to the name", 'Red "59m 05s timeout remaining" where BOT tags go, like Vencord'],
+          ["line", "Above the message", "A line at the top of their message"]
+        ]
+      }
+    ), storage.showTimeouts && storage.displayStyle === "inline" && storage.timeoutPosition === "line" && /* @__PURE__ */ React.createElement(TableRowGroup, { title: "Line above the message" }, /* @__PURE__ */ React.createElement(
       Switch,
       {
         setting: "timeoutFirstMessageOnly",
         icon: "ChatIcon",
         label: "Only on the first message of a group",
-        subLabel: "Only where the name shows, like Discord's icon. Off puts it on every message"
+        subLabel: "Only where the name shows. Off puts it on every message"
       }
     ), /* @__PURE__ */ React.createElement(
       Switch,
@@ -1033,6 +1059,30 @@
   }
 
   // src/timeouts.js
+  var FALLBACK_RED = "#f23f43";
+  var colorCache;
+  function timeoutColors() {
+    var _a, _b, _c, _d, _e, _f;
+    const theme = (_a = Stores.ThemeStore) == null ? void 0 : _a.theme;
+    if ((colorCache == null ? void 0 : colorCache.theme) === theme) return colorCache;
+    let hex = FALLBACK_RED;
+    try {
+      const semantic = (_b = vendetta.ui.semanticColors) != null ? _b : {};
+      const token = (_c = semantic.TEXT_FEEDBACK_CRITICAL) != null ? _c : semantic.TEXT_DANGER;
+      hex = token && ((_f = (_e = (_d = bunny.ui) == null ? void 0 : _d.color) == null ? void 0 : _e.resolveSemanticColor) == null ? void 0 : _f.call(_e, token)) || FALLBACK_RED;
+    } catch (e) {
+      logger.error("[ShowHiddenThings] theme color lookup failed", e);
+    }
+    const rgb = hex.replace("#", "").slice(0, 6);
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(rgb.slice(i, i + 2), 16));
+    colorCache = {
+      theme,
+      text: ReactNative.processColor(`#${rgb}`),
+      // Faint version of the same red behind it, like Discord's badges
+      background: ReactNative.processColor(`rgba(${r}, ${g}, ${b}, 0.12)`)
+    };
+    return colorCache;
+  }
   var MESSAGE_ROW_TYPE = 1;
   var GROUP_WINDOW = 7 * 60 * 1e3;
   var REPLY_TYPE = 19;
@@ -1057,8 +1107,11 @@
       return true;
     }
   }
+  function timeoutText(end, now = Date.now()) {
+    return `${formatTimeout(end - now)} timeout remaining`;
+  }
   function timeoutLine(end, now = Date.now()) {
-    let line = `\u{1F507} Timed out \xB7 ${formatDuration(end - now)} left`;
+    let line = timeoutText(end, now);
     if (storage.timeoutShowEndTime) line += ` (until ${formatClock(end, now)})`;
     return line;
   }
@@ -1072,6 +1125,18 @@
     if (!guildId || !authorId) return row;
     const end = timeoutEnd((_g = Stores.GuildMemberStore) == null ? void 0 : _g.getMember(guildId, authorId), now);
     if (!end) return row;
+    if (storage.timeoutPosition !== "line" && !row.message.tagText) {
+      const colors = timeoutColors();
+      return Object.assign({}, row, {
+        message: Object.assign({}, row.message, {
+          tagText: timeoutText(end, now),
+          tagTextColor: colors.text,
+          tagBackgroundColor: colors.background,
+          tagVerified: false,
+          tagType: void 0
+        })
+      });
+    }
     if (storage.timeoutFirstMessageOnly && record && !startsGroup(record)) return row;
     const content = Array.isArray(row.message.content) ? row.message.content : [];
     return Object.assign({}, row, {

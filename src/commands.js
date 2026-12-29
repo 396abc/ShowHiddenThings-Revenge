@@ -2,7 +2,7 @@
 // /modview, /hiddeninfo and /timeouts.
 // Replies are local Clyde messages only you can see. Nothing is posted to the channel.
 import { displayName, memberInfo, serverInfo, timedOutMembers, timeLeft } from './info'
-import { addUnpatch, findProps, formatDuration, storage, Stores, ts } from './shared'
+import { addUnpatch, findProps, formatTimeout, storage, Stores, ts } from './shared'
 
 const OPTION_USER = 6
 
@@ -22,7 +22,7 @@ export function modView(guildId, userId, now = Date.now()) {
 	if (!rows) return `**${name}** isn't a member of this server, or Discord hasn't sent their member info yet. Open their profile once and try again.`
 
 	const left = timeLeft(guildId, userId, now)
-	const timeout = left ? `Yes, ${left.text}, ends ${ts(left.end, 'f')} (${ts(left.end, 'R')})` : 'No'
+	const timeout = left ? `${left.text}, ends ${ts(left.end, 'f')} (${ts(left.end, 'R')})` : 'No'
 	rows.splice(rows.findIndex(r => r[0] === 'Joined server') + 1, 0, ['Timed out', timeout])
 
 	return [`**Mod view: ${name}**${username && username !== name ? ` (@${username})` : ''}`, ...quote(rows)].join('\n')
@@ -41,7 +41,7 @@ export function timeoutList(guildId, now = Date.now()) {
 	if (!list.length) return 'Nobody here is timed out (out of the members Discord has loaded for you).'
 	return [
 		`**Timed out members (${list.length})**`,
-		...list.map(m => `> <@${m.id}>: ${formatDuration(m.end - now)} left, ends ${ts(m.end, 'R')}`),
+		...list.map(m => `> <@${m.id}>: ${formatTimeout(m.end - now)} timeout remaining, ends ${ts(m.end, 'R')}`),
 		'-# Only members Discord has loaded for you are listed.',
 	].join('\n')
 }
